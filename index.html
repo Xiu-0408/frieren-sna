@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>芙莉蓮角色網絡分析</title>
+  <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+  <style>
+    :root { --bg:#072633; --panel:#061d27; --accent:#eab308; --text:#f1f5f9; --muted:#94a3b8; --line:#164254; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family:"Noto Sans TC",sans-serif; height:100vh; display:flex; overflow:hidden; }
+    .sidebar { width:340px; flex:0 0 340px; background:var(--panel); border-right:1px solid var(--line); padding:18px; overflow-y:auto; display:flex; flex-direction:column; gap:14px; }
+    .nav-menu { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding-bottom:12px; border-bottom:1px solid var(--line); }
+    .nav-btn { padding:9px 8px; border-radius:8px; border:1px solid var(--line); background:#0a2633; color:var(--muted); font-size:13px; cursor:pointer; }
+    .nav-btn[data-tab="0"] { grid-column:1 / -1; }
+    .nav-btn.active { color:#0f172a; background:var(--accent); border-color:var(--accent); font-weight:700; }
+    .content { flex:1; position:relative; padding:18px; min-width:0; min-height:0; display:flex; flex-direction:column; }
+    .view { display:none; flex:1; min-height:0; width:100%; }
+    .view.active { display:flex; flex-direction:column; gap:12px; }
+    .net-box { flex:1; min-height:420px; border:1px solid var(--line); border-radius:10px; background:#051922; }
+    .card { background:rgba(255,255,255,0.04); border:1px solid var(--line); border-radius:10px; padding:12px; cursor:pointer; }
+    .card.active { border-color:var(--accent); background:rgba(234,179,8,0.12); }
+    .grid-4 { display:grid; grid-template-columns:repeat(2,1fr); gap:12px; flex:1; min-height:0; overflow-y:auto; }
+    .mini-panel { border:1px solid var(--line); border-radius:10px; background:#051922; display:flex; flex-direction:column; padding:10px; min-height:300px; }
+    .mini-net { flex:1; min-height:170px; }
+    select { width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:#0b2d3c; color:#fff; }
+    .kv { display:grid; grid-template-columns:80px 1fr; gap:6px 10px; font-size:13px; }
+    .muted { color:var(--muted); font-size:13px; line-height:1.6; }
+    table { width:100%; border-collapse:collapse; font-size:12px; margin-top:6px; }
+    th, td { padding:4px 6px; border-bottom:1px solid var(--line); text-align:left; }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <nav class="nav-menu" id="navMenu">
+      <button class="nav-btn active" data-tab="0">主頁</button>
+      <button class="nav-btn" data-tab="1">節點關係</button>
+      <button class="nav-btn" data-tab="2">網絡圖分群</button>
+      <button class="nav-btn" data-tab="3">中心性</button>
+      <button class="nav-btn" data-tab="4">發現</button>
+    </nav>
+    <div id="sidebarBody" style="display:flex;flex-direction:column;gap:12px;"></div>
+  </aside>
+
+  <section class="content">
+    <div class="view active" id="view-0"><div class="net-box" id="net-home"></div></div>
+    <div class="view" id="view-1">
+      <div class="card" id="edge-detail">請在左側選擇一條關係邊查看詳情。</div>
+      <div class="net-box" id="net-rel"></div>
+    </div>
+    <div class="view" id="view-2">
+      <div style="display:flex;gap:10px;align-items:center;">
+        <select id="factionFilter" style="max-width:220px;"><option value="ALL">全部陣營</option></select>
+        <button onclick="resetMainNet()" style="padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:#0c2b38;color:#fff;cursor:pointer;">重設視角</button>
+      </div>
+      <div class="net-box" id="net-main"></div>
+    </div>
+    <div class="view" id="view-3">
+      <div class="grid-4">
+        <div class="mini-panel"><strong>度數中心性（Degree Centrality）</strong><div class="mini-net" id="net-deg"></div><div id="tbl-deg"></div></div>
+        <div class="mini-panel"><strong>中介中心性（Betweenness Centrality）</strong><div class="mini-net" id="net-bet"></div><div id="tbl-bet"></div></div>
+        <div class="mini-panel"><strong>接近中心性（Closeness Centrality）</strong><div class="mini-net" id="net-clo"></div><div id="tbl-clo"></div></div>
+        <div class="mini-panel"><strong>特徵向量中心性（Eigenvector Centrality）</strong><div class="mini-net" id="net-eig"></div><div id="tbl-eig"></div></div>
+      </div>
+    </div>
+    <div class="view" id="view-4"><div class="net-box" id="net-find"></div></div>
+  </section>
+
+  <script>
+    const DATA = {"meta": {"title": "葬送的芙莉蓮（Ep.6–10）角色互動網絡", "node_count": 12, "edge_count": 24, "density": 0.3636, "community_count": 2, "top_deg": "1", "top_bet": "1", "top_clo": "1", "top_eig": "1"}, "rules": ["節點：第 6–10 話登場且具名、有至少一句對話的主要角色（共 12 位）。", "關係：無向加權圖，WEIGHT 為同場實質互動的不重複集數總和（1–4）。", "補錄與清洗：補齊勇者小隊回憶同場連線；移除純口頭提及或魔力感知。"], "nodes": [{"id": "1", "name": "芙莉蓮", "faction": "現任旅伴", "community": 1, "appear_eps": "6,7,8,9,10", "ep_count": "5", "degree": 10, "weighted_degree": 22.0, "degree_cent": 0.9091, "betweenness": 0.7318, "closeness": 0.9167, "eigenvector": 0.5123}, {"id": "2", "name": "費倫", "faction": "現任旅伴", "community": 0, "appear_eps": "6,7,8,9,10", "ep_count": "5", "degree": 6, "weighted_degree": 15.0, "degree_cent": 0.5455, "betweenness": 0.0364, "closeness": 0.6875, "eigenvector": 0.439}, {"id": "3", "name": "修塔爾克", "faction": "現任旅伴", "community": 0, "appear_eps": "6,7,8,9", "ep_count": "4", "degree": 5, "weighted_degree": 12.0, "degree_cent": 0.4545, "betweenness": 0.0045, "closeness": 0.6471, "eigenvector": 0.3828}, {"id": "4", "name": "欣梅爾", "faction": "勇者小隊(回憶)", "community": 1, "appear_eps": "6,7,10", "ep_count": "3", "degree": 3, "weighted_degree": 9.0, "degree_cent": 0.2727, "betweenness": 0.0, "closeness": 0.55, "eigenvector": 0.2607}, {"id": "5", "name": "海塔", "faction": "勇者小隊(回憶)", "community": 1, "appear_eps": "6,7,10", "ep_count": "3", "degree": 3, "weighted_degree": 9.0, "degree_cent": 0.2727, "betweenness": 0.0, "closeness": 0.55, "eigenvector": 0.2607}, {"id": "6", "name": "艾冉", "faction": "勇者小隊(回憶)", "community": 1, "appear_eps": "6,7,9,10", "ep_count": "4", "degree": 3, "weighted_degree": 9.0, "degree_cent": 0.2727, "betweenness": 0.0, "closeness": 0.55, "eigenvector": 0.2607}, {"id": "7", "name": "弗蘭梅", "faction": "人類師長(回憶)", "community": 1, "appear_eps": "10", "ep_count": "1", "degree": 1, "weighted_degree": 1.0, "degree_cent": 0.0909, "betweenness": 0.0, "closeness": 0.5, "eigenvector": 0.0431}, {"id": "8", "name": "古拉納特伯爵", "faction": "人類/地方", "community": 0, "appear_eps": "7,8,9", "ep_count": "3", "degree": 5, "weighted_degree": 8.0, "degree_cent": 0.4545, "betweenness": 0.1727, "closeness": 0.6471, "eigenvector": 0.2458}, {"id": "9", "name": "琉古納", "faction": "魔族", "community": 0, "appear_eps": "7,8,9,10", "ep_count": "4", "degree": 5, "weighted_degree": 11.0, "degree_cent": 0.4545, "betweenness": 0.0273, "closeness": 0.6471, "eigenvector": 0.3013}, {"id": "10", "name": "莉妮耶", "faction": "魔族", "community": 0, "appear_eps": "7,8,9", "ep_count": "3", "degree": 4, "weighted_degree": 6.0, "degree_cent": 0.3636, "betweenness": 0.0818, "closeness": 0.4783, "eigenvector": 0.1658}, {"id": "11", "name": "多拉特", "faction": "魔族", "community": 0, "appear_eps": "7,8", "ep_count": "2", "degree": 2, "weighted_degree": 2.0, "degree_cent": 0.1818, "betweenness": 0.1182, "closeness": 0.55, "eigenvector": 0.08}, {"id": "12", "name": "阿烏拉", "faction": "魔族", "community": 1, "appear_eps": "9,10", "ep_count": "2", "degree": 1, "weighted_degree": 2.0, "degree_cent": 0.0909, "betweenness": 0.0, "closeness": 0.5, "eigenvector": 0.0861}], "edges": [{"id": "e_0", "from": "1", "to": "2", "from_name": "芙莉蓮", "to_name": "費倫", "weight": 4.0, "episodes": "6,7,8,9", "note": "同行旅伴同場景對話、日常與戰鬥協作（第10話各自在不同場景）"}, {"id": "e_1", "from": "1", "to": "3", "from_name": "芙莉蓮", "to_name": "修塔爾克", "weight": 3.0, "episodes": "6,7,8", "note": "第6話討伐紅龍協力、第7-8話同場景對話與行動"}, {"id": "e_2", "from": "1", "to": "4", "from_name": "芙莉蓮", "to_name": "欣梅爾", "weight": 3.0, "episodes": "6,7,10", "note": "第6-7話勇者小隊回憶對話、第10話森林初遇對話"}, {"id": "e_3", "from": "1", "to": "5", "from_name": "芙莉蓮", "to_name": "海塔", "weight": 3.0, "episodes": "6,7,10", "note": "第6-7、10話勇者小隊回憶同場對話（人工補錄逐字稿遺漏）"}, {"id": "e_4", "from": "1", "to": "6", "from_name": "芙莉蓮", "to_name": "艾冉", "weight": 3.0, "episodes": "6,7,10", "note": "第6話回憶對話、第7與10話勇者小隊同場回憶（人工補錄）"}, {"id": "e_5", "from": "1", "to": "7", "from_name": "芙莉蓮", "to_name": "弗蘭梅", "weight": 1.0, "episodes": "10", "note": "第10話師徒初遇、教導隱藏魔力與最後託付"}, {"id": "e_6", "from": "1", "to": "8", "from_name": "芙莉蓮", "to_name": "古拉納特伯爵", "weight": 1.0, "episodes": "7", "note": "第7話城內街頭與魔族對峙同場場景"}, {"id": "e_7", "from": "1", "to": "9", "from_name": "芙莉蓮", "to_name": "琉古納", "weight": 1.0, "episodes": "7", "note": "第7話城內街頭正面對峙（移除第8話非當場回憶點名）"}, {"id": "e_8", "from": "1", "to": "11", "from_name": "芙莉蓮", "to_name": "多拉特", "weight": 1.0, "episodes": "8", "note": "第8話牢房襲擊與正面交戰"}, {"id": "e_9", "from": "1", "to": "12", "from_name": "芙莉蓮", "to_name": "阿烏拉", "weight": 2.0, "episodes": "9,10", "note": "第9話城外再次相遇、第10話服從天秤最終對決"}, {"id": "e_10", "from": "2", "to": "3", "from_name": "費倫", "to_name": "修塔爾克", "weight": 4.0, "episodes": "6,7,8,9", "note": "第6-9話同場景對話、並肩作戰與分頭行動前交流"}, {"id": "e_11", "from": "2", "to": "8", "from_name": "費倫", "to_name": "古拉納特伯爵", "weight": 2.0, "episodes": "8,9", "note": "第8-9話伯爵宅邸與獲救對話"}, {"id": "e_12", "from": "2", "to": "9", "from_name": "費倫", "to_name": "琉古納", "weight": 3.0, "episodes": "8,9,10", "note": "第8話宅邸對戰、第9話交鋒與對峙、第10話終局對決"}, {"id": "e_13", "from": "2", "to": "10", "from_name": "費倫", "to_name": "莉妮耶", "weight": 1.0, "episodes": "9", "note": "第9話直接交戰"}, {"id": "e_14", "from": "2", "to": "11", "from_name": "費倫", "to_name": "多拉特", "weight": 1.0, "episodes": "7", "note": "第7話尾聲客房外當面對峙與宣戰"}, {"id": "e_15", "from": "3", "to": "8", "from_name": "修塔爾克", "to_name": "古拉納特伯爵", "weight": 2.0, "episodes": "8,9", "note": "第8話營救與交給徽章、第9話獲救對話"}, {"id": "e_16", "from": "3", "to": "9", "from_name": "修塔爾克", "to_name": "琉古納", "weight": 2.0, "episodes": "8,9", "note": "第8話宅邸交戰、第9話對峙"}, {"id": "e_17", "from": "3", "to": "10", "from_name": "修塔爾克", "to_name": "莉妮耶", "weight": 1.0, "episodes": "9", "note": "第9話直接交戰並擊敗"}, {"id": "e_18", "from": "4", "to": "5", "from_name": "欣梅爾", "to_name": "海塔", "weight": 3.0, "episodes": "6,7,10", "note": "第6-7、10話勇者小隊回憶同場對話（人工補錄逐字稿遺漏）"}, {"id": "e_19", "from": "4", "to": "6", "from_name": "欣梅爾", "to_name": "艾冉", "weight": 3.0, "episodes": "6,7,10", "note": "第6-7、10話勇者小隊回憶同場對話（人工補錄）"}, {"id": "e_20", "from": "5", "to": "6", "from_name": "海塔", "to_name": "艾冉", "weight": 3.0, "episodes": "6,7,10", "note": "第6-7、10話勇者小隊回憶同場對話（人工補錄逐字稿遺漏）"}, {"id": "e_21", "from": "8", "to": "9", "from_name": "古拉納特伯爵", "to_name": "琉古納", "weight": 2.0, "episodes": "7,8", "note": "第7話和談與兒子房間對話、第8話拷問與控管"}, {"id": "e_22", "from": "8", "to": "10", "from_name": "古拉納特伯爵", "to_name": "莉妮耶", "weight": 1.0, "episodes": "8", "note": "第8話伯爵宅邸同場搜查與對話"}, {"id": "e_23", "from": "9", "to": "10", "from_name": "琉古納", "to_name": "莉妮耶", "weight": 3.0, "episodes": "8,9,10", "note": "第8-10話同僚當場對話與行動協作"}], "findings": [{"title": "芙莉蓮是全場絕對核心與橋樑", "desc": "同時橫跨現任旅伴、勇者小隊回憶、師長與魔族對峙，多項中心性皆居冠。", "highlight_nodes": ["1", "1", "1"]}, {"title": "回憶小隊形成緊密子群", "desc": "欣梅爾、海塔、艾冉彼此高權重互連，靠芙莉蓮接回主線時間軸。", "highlight_nodes": ["4", "5", "6", "7"]}, {"title": "魔族陣營以內部協作＋單點對峙切入", "desc": "琉古納、莉妮耶、多拉特、阿烏拉與旅伴主要透過少數關鍵交戰邊產生連結。", "highlight_nodes": ["9", "10", "11", "12"]}]};
+    const COLORS = { "現任旅伴":"#38bdf8", "勇者小隊(回憶)":"#34d399", "人類師長(回憶)":"#fbbf24", "人類/地方":"#c084fc", "魔族":"#fb7185" };
+    const BORDERS = ["#ffffff", "#f59e0b", "#22d3ee", "#e879f9", "#a3e635"];
+    let curTab = 0, mainNet = null;
+
+    function buildVisNodes(metricKey="weighted_degree", highlightIds=null, allowedFaction="ALL") {
+      return DATA.nodes
+        .filter(n => allowedFaction === "ALL" || n.faction === allowedFaction)
+        .map(n => {
+          const base = metricKey === "degree_cent" ? n.degree_cent * 60
+                     : metricKey === "betweenness" ? n.betweenness * 55
+                     : metricKey === "closeness" ? n.closeness * 42
+                     : metricKey === "eigenvector" ? n.eigenvector * 48
+                     : n.weighted_degree * 1.4;
+          const isHi = !highlightIds || highlightIds.includes(n.id);
+          return {
+            id: n.id,
+            label: n.name,
+            value: Math.max(12, base),
+            color: {
+              background: COLORS[n.faction] || "#94a3b8",
+              border: BORDERS[n.community % BORDERS.length],
+              highlight: { border: "#eab308" }
+            },
+            borderWidth: highlightIds && highlightIds.includes(n.id) ? 5 : 2.5,
+            opacity: isHi ? 1 : 0.2,
+            title: `${n.name}｜${n.faction}｜分群 C${n.community}`
+          };
+        });
+    }
+
+    function buildVisEdges(selectedEdgeId=null, highlightIds=null) {
+      return DATA.edges.map(e => {
+        const hi = !highlightIds || (highlightIds.includes(e.from) && highlightIds.includes(e.to));
+        return {
+          id: e.id, from: e.from, to: e.to,
+          width: e.id === selectedEdgeId ? 5 : Math.max(1.5, e.weight * 1.3),
+          color: e.id === selectedEdgeId ? "#eab308" : (hi ? "rgba(148,163,184,0.55)" : "rgba(148,163,184,0.12)"),
+          title: `權重 ${e.weight}｜集數 ${e.episodes}`
+        };
+      });
+    }
+
+    function mountNet(elId, nodes, edges, physics=true) {
+      const el = document.getElementById(elId);
+      const net = new vis.Network(el, { nodes: new vis.DataSet(nodes), edges: new vis.DataSet(edges) }, {
+        physics: { enabled: physics, solver: "forceAtlas2Based", stabilization: { iterations: 120 } },
+        interaction: { hover: true, navigationButtons: true }
+      });
+      net.once("stabilized", () => net.fit({ animation: false }));
+      return net;
+    }
+
+    function renderRanking(elId, key, zhLabel) {
+      const top = [...DATA.nodes].sort((a,b) => b[key] - a[key]).slice(0,5);
+      document.getElementById(elId).innerHTML = `<table><tr><th>角色</th><th>${zhLabel}</th></tr>` +
+        top.map(r => `<tr><td>${r.name}</td><td>${r[key]}</td></tr>`).join("") + "</table>";
+    }
+
+    function renderSidebar(idx) {
+      const sb = document.getElementById("sidebarBody");
+      const nameOf = id => DATA.nodes.find(n => n.id === id)?.name || "-";
+      if (idx === 0) {
+        sb.innerHTML = `<h2 style="margin:0">${DATA.meta.title}</h2><p class="muted">以第 6–10 話角色互動建立無向加權網絡，觀察陣營分群與跨世代橋接者。</p>
+          <div class="kv"><b>節點</b><span>${DATA.meta.node_count} 位角色</span><b>連線</b><span>${DATA.meta.edge_count} 條邊</span><b>密度</b><span>${DATA.meta.density}</span><b>分群</b><span>${DATA.meta.community_count} 群</span></div>`;
+      } else if (idx === 1) {
+        sb.innerHTML = `<h3 style="margin:0">收錄與權重規則</h3>` + DATA.rules.map(r => `<div class="muted">• ${r}</div>`).join("") +
+          `<label>選擇互動邊</label><select id="edgeSelect">` +
+          DATA.edges.map(e => `<option value="${e.id}">${e.from_name} — ${e.to_name} (w=${e.weight})</option>`).join("") + `</select>`;
+        const sel = document.getElementById("edgeSelect");
+        const updateEdge = () => {
+          const e = DATA.edges.find(x => x.id === sel.value) || DATA.edges[0];
+          document.getElementById("edge-detail").innerHTML = `<strong>${e.from_name} — ${e.to_name}</strong><br>權重：${e.weight}｜集數：${e.episodes}<br>說明：${e.note}`;
+          mountNet("net-rel", buildVisNodes("weighted_degree", [e.from, e.to]), buildVisEdges(e.id));
+        };
+        sel.onchange = updateEdge; updateEdge();
+      } else if (idx === 2) {
+        sb.innerHTML = `<h3 style="margin:0">陣營與分群檢視</h3><p class="muted">填色＝陣營；外框＝Louvain 分群；節點大小＝加權度。點選節點可看指標。</p><div id="nodeInfo" class="card">尚未點選節點</div>`;
+      } else if (idx === 3) {
+        sb.innerHTML = `<h3 style="margin:0">四種中心性對照</h3>
+          <div class="card"><strong>度數中心性</strong><div class="muted">直接互動廣度，最高：${nameOf(DATA.meta.top_deg)}</div></div>
+          <div class="card"><strong>中介中心性</strong><div class="muted">跨群橋接度，最高：${nameOf(DATA.meta.top_bet)}</div></div>
+          <div class="card"><strong>接近中心性</strong><div class="muted">全網接近度，最高：${nameOf(DATA.meta.top_clo)}</div></div>
+          <div class="card"><strong>特徵向量中心性</strong><div class="muted">連結高影響力節點程度，最高：${nameOf(DATA.meta.top_eig)}</div></div>`;
+      } else {
+        sb.innerHTML = `<h3 style="margin:0">有趣發現</h3>` + DATA.findings.map((f,i) =>
+          `<div class="card ${i===0?'active':''}" data-f="${i}"><strong>${f.title}</strong><div class="muted">${f.desc}</div></div>`).join("");
+        sb.querySelectorAll("[data-f]").forEach(el => el.onclick = () => {
+          sb.querySelectorAll("[data-f]").forEach(x => x.classList.remove("active"));
+          el.classList.add("active");
+          const f = DATA.findings[Number(el.dataset.f)];
+          mountNet("net-find", buildVisNodes("eigenvector", f.highlight_nodes), buildVisEdges(null, f.highlight_nodes));
+        });
+      }
+    }
+
+    function switchTab(idx) {
+      curTab = idx;
+      document.querySelectorAll(".nav-btn").forEach((b,i) => b.classList.toggle("active", i === curTab));
+      document.querySelectorAll(".view").forEach((v,i) => v.classList.toggle("active", i === curTab));
+      renderSidebar(curTab);
+      if (curTab === 0) mountNet("net-home", buildVisNodes(), buildVisEdges());
+      if (curTab === 2) {
+        const fac = document.getElementById("factionFilter").value;
+        mainNet = mountNet("net-main", buildVisNodes("weighted_degree", null, fac), buildVisEdges());
+        mainNet.on("click", p => {
+          if (!p.nodes.length) return;
+          const n = DATA.nodes.find(x => x.id === p.nodes[0]);
+          if (n) document.getElementById("nodeInfo").innerHTML = `<strong>${n.name}</strong><br>陣營：${n.faction}｜C${n.community}<br>度數中心性：${n.degree_cent}（Degree ${n.degree}）<br>中介中心性：${n.betweenness}<br>接近中心性：${n.closeness}<br>特徵向量中心性：${n.eigenvector}`;
+        });
+      }
+      if (curTab === 3) {
+        mountNet("net-deg", buildVisNodes("degree_cent", [DATA.meta.top_deg]), buildVisEdges());
+        mountNet("net-bet", buildVisNodes("betweenness", [DATA.meta.top_bet]), buildVisEdges());
+        mountNet("net-clo", buildVisNodes("closeness", [DATA.meta.top_clo]), buildVisEdges());
+        mountNet("net-eig", buildVisNodes("eigenvector", [DATA.meta.top_eig]), buildVisEdges());
+        renderRanking("tbl-deg", "degree_cent", "度數中心性");
+        renderRanking("tbl-bet", "betweenness", "中介中心性");
+        renderRanking("tbl-clo", "closeness", "接近中心性");
+        renderRanking("tbl-eig", "eigenvector", "特徵向量中心性");
+      }
+      if (curTab === 4) {
+        const f0 = DATA.findings[0];
+        mountNet("net-find", buildVisNodes("eigenvector", f0.highlight_nodes), buildVisEdges(null, f0.highlight_nodes));
+      }
+    }
+
+    const facSel = document.getElementById("factionFilter");
+    [...new Set(DATA.nodes.map(n => n.faction))].forEach(f => {
+      const opt = document.createElement("option"); opt.value = f; opt.textContent = f; facSel.appendChild(opt);
+    });
+    facSel.onchange = () => switchTab(2);
+    window.resetMainNet = () => mainNet && mainNet.fit({ animation: true });
+    document.querySelectorAll(".nav-btn").forEach(b => b.onclick = () => switchTab(Number(b.dataset.tab)));
+    switchTab(0);
+  </script>
+</body>
+</html>
